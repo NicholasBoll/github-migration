@@ -2,12 +2,19 @@ const request = require('request-promise')
 
 const config = require('./config')
 
-const replaceAll = (str, obj) => {
-  let newStr = str
-  for (let key in obj) {
-    newStr = newStr.replace(new RegExp(key, 'g'), obj[key])
+/**
+ * Image storage priority: `imageRepo` (commits images to a github repo), then `s3Bucket`
+ * @returns {((contents: Buffer, contentType: string, oldUrl: string) => Promise<string>) | null}
+ */
+const getUploader = () => {
+  if (config.imageRepo && config.imageRepo.repo) {
+    return require('./githubImages').uploadImage
   }
-  return newStr
+  if (config.s3Bucket) {
+    const { uploadImage } = require('./s3')
+    return (contents, contentType) => uploadImage(config.s3Bucket, contentType)(contents)
+  }
+  return null
 }
 
 /**
@@ -17,10 +24,9 @@ const replaceAll = (str, obj) => {
 const processImages = async (content) => {
   const imgRegExp = /!\[([^\]]+)\]\(([^\)]+)\)/
   const imgMatchAll = new RegExp(imgRegExp, 'g')
+  const upload = content && getUploader()
 
-  if (config.s3Bucket) {
-    const { uploadImage } = require('./s3')
-
+  if (upload) {
     return Promise.all(
       (content.match(imgMatchAll) || [])
         .map(img => {
@@ -36,7 +42,7 @@ const processImages = async (content) => {
           })
             // .then(console.log)
             // .then(() => { process.exit(1) })
-            .then(response => uploadImage(config.s3Bucket, response.headers['content-type'])(response.body))
+            .then(response => upload(response.body, response.headers['content-type'], oldUrl))
             .then(newUrl => {
               console.log('Uploaded image: ', newUrl)
               return { oldUrl, newUrl }
@@ -51,7 +57,7 @@ const processImages = async (content) => {
       )
     })
   } else {
-    // no s3 bucket, just return content
+    // no image storage configured, just return content
     return Promise.resolve(content)
   }
 }

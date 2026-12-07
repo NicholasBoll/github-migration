@@ -64,6 +64,38 @@ module.exports = {
    * If you have an s3 account, this will upload images to an s3 bucket (you have to make the bucket public)
    **/
   s3Bucket: '',
+  /**
+   * Optional
+   * Alternative to s3: commit migrated images to a github repo and link to them there. Takes priority over s3Bucket.
+   * Prefer a separate assets repo or a dedicated orphan branch so the migrated repo's history is untouched.
+   */
+  imageRepo: {
+    /**
+     * Org or Username that owns the image repo. Defaults to target.org
+     */
+    org: '',
+    /**
+     * Repo to commit images to. Must exist already. Leave empty to disable
+     */
+    repo: '',
+    /**
+     * Optional branch. Created as an orphan branch if missing (the repo cannot be empty in that case).
+     * Defaults to the repo's default branch
+     */
+    branch: 'migration-assets',
+    /**
+     * Optional token with write access to the image repo. Defaults to target.token
+     */
+    token: '',
+    /**
+     * Set to true if the image repo is private. Links will use github.com/.../blob/...?raw=true, which only render for logged-in users with access
+     */
+    private: false,
+    /**
+     * Optional link template that overrides the default. Supports {org}, {repo}, {branch} and {path}
+     */
+    url: '',
+  },
 }
 `
 
