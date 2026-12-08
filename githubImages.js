@@ -2,7 +2,7 @@ const request = require('request-promise')
 const crypto = require('crypto')
 const fs = require('fs-extra')
 
-const { sleep } = require('./utils')
+const { sleep, webHost } = require('./utils')
 const config = require('./config')
 
 const settings = config.imageRepo
@@ -90,9 +90,11 @@ const getUrlBranch = async () => {
 }
 
 const getUrl = async (filePath) => {
-  const template = settings.url || (settings.private
-    ? 'https://github.com/{org}/{repo}/blob/{branch}/{path}?raw=true'
-    : 'https://raw.githubusercontent.com/{org}/{repo}/{branch}/{path}')
+  const host = webHost(config.target.baseUrl)
+  // raw.githubusercontent.com only serves public github.com repos. {host}/.../raw/... works for private repos (logged-in users with access) and GHE
+  const template = settings.url || (host === 'https://github.com' && !settings.private
+    ? 'https://raw.githubusercontent.com/{org}/{repo}/{branch}/{path}'
+    : `${host}/{org}/{repo}/raw/{branch}/{path}`)
 
   return template
     .replace('{org}', org)

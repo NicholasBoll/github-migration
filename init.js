@@ -88,7 +88,7 @@ module.exports = {
      */
     token: '',
     /**
-     * Set to true if the image repo is private. Links will use github.com/.../blob/...?raw=true, which only render for logged-in users with access
+     * Set to true if the image repo is private and the target is github.com. Links will use github.com/.../raw/... instead of raw.githubusercontent.com, and only render for logged-in users with access. GHE targets always use {host}/.../raw/...
      */
     private: false,
     /**
