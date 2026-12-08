@@ -81,6 +81,15 @@ const ensureBranch = () => {
       const tree = await call('POST', '/git/trees', { tree: [{ path: 'README.md', mode: '100644', type: 'blob', sha: blob.sha }] })
       const commit = await call('POST', '/git/commits', { message: 'Initialize migration images', tree: tree.sha, parents: [] })
       await call('POST', '/git/refs', { ref: `refs/heads/${settings.branch}`, sha: commit.sha })
+
+      // A new branch holds no images, so earlier uploads recorded in state.json are gone
+      // (e.g. `git push --mirror` deleted the branch after a test run)
+      const state = await readState()
+      if (state.imagePaths && Object.keys(state.imagePaths).length) {
+        console.log('Image branch is new: forgetting images recorded as uploaded in state.json')
+        state.imagePaths = {}
+        await writeState(state)
+      }
     })()
   }
   return branchReady
@@ -131,6 +140,8 @@ const put = async (filePath, contents) => {
 
 const uploadOne = async (contents, contentType, oldUrl) => {
   const hash = crypto.createHash('sha1').update(contents).digest('hex')
+  // before reading state: creating the branch clears the recorded uploads
+  await ensureBranch()
   const state = await readState()
   // Repo paths, not urls, so links follow config changes (branch, private, url)
   state.imagePaths = state.imagePaths || {}
@@ -139,7 +150,6 @@ const uploadOne = async (contents, contentType, oldUrl) => {
     return getUrl(state.imagePaths[hash])
   }
 
-  await ensureBranch()
   const filePath = `images/${hash}.${getExtension(contentType, oldUrl)}`
   await put(filePath, contents)
   await sleep(60 * 60 * 1000 / config.apiCallsPerHour)
