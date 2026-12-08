@@ -1,6 +1,7 @@
 const request = require('request-promise')
 
 const config = require('./config')
+const { webHost } = require('./utils')
 
 /**
  * Image storage priority: `imageRepo` (commits images to a github repo), then `s3Bucket`
@@ -17,52 +18,92 @@ const getUploader = () => {
   return null
 }
 
+// Only images hosted on the source github are copied. Other images (badges, external sites) keep their links
+const sourceHost = new URL(webHost(config.source.baseUrl)).hostname
+const sourceHosts = sourceHost === 'github.com'
+  ? ['github.com', 'githubusercontent.com']
+  : [sourceHost]
+
+const isSourceImage = (url) => {
+  let hostname
+  try {
+    hostname = new URL(url).hostname
+  } catch (err) {
+    return false
+  }
+  return sourceHosts.some(host => hostname === host || hostname.endsWith(`.${host}`))
+}
+
+// ![alt](url) and ![alt](url "title"), alt may be empty
+const markdownImage = /!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g
+// <img ... src="url" ...>
+const htmlImage = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi
+
 /**
- * 
+ * Unique source-github image urls in content, as written in the content
  * @param {string} content
+ * @returns {string[]}
+ */
+const findImageUrls = (content) => {
+  const urls = new Set()
+  for (const pattern of [markdownImage, htmlImage]) {
+    const regex = new RegExp(pattern)
+    let match
+    while ((match = regex.exec(content))) {
+      urls.add(match[1])
+    }
+  }
+  return [...urls].filter(isSourceImage)
+}
+
+const copyImage = async (upload, url) => {
+  const downloadUrl = url.replace(/&amp;/g, '&') // <img src> may be html-escaped
+  const response = await request({
+    method: 'GET',
+    encoding: null, // force a buffer
+    url: downloadUrl,
+    resolveWithFullResponse: true,
+  })
+  return upload(response.body, response.headers['content-type'], downloadUrl)
+}
+
+/**
+ * Copies source-github images to the configured storage and rewrites their links.
+ * Images that fail keep their old links
+ * @param {string} content
+ * @returns {Promise<string>}
  */
 const processImages = async (content) => {
   if (!content) {
     return ''
   }
-  const imgRegExp = /!\[([^\]]+)\]\(([^\)]+)\)/
-  const imgMatchAll = new RegExp(imgRegExp, 'g')
   const upload = getUploader()
-
-  if (upload) {
-    return Promise.all(
-      (content.match(imgMatchAll) || [])
-        .map(img => {
-          const [_, title, oldUrl] = img.match(imgRegExp)
-          return request({
-            method: 'GET',
-            encoding: null, // force a buffer
-            url: oldUrl,
-            transform: (body, response) => ({
-              headers: response.headers,
-              body,
-            })
-          })
-            // .then(console.log)
-            // .then(() => { process.exit(1) })
-            .then(response => upload(response.body, response.headers['content-type'], oldUrl))
-            .then(newUrl => {
-              console.log('Uploaded image: ', newUrl)
-              return { oldUrl, newUrl }
-            })
-        })
-    ).then(replacements => {
-      return replacements.reduce(
-        (result, { oldUrl, newUrl }) => {
-          return result.replace(oldUrl, newUrl)
-        },
-        content
-      )
-    })
-  } else {
+  if (!upload) {
     // no image storage configured, just return content
-    return Promise.resolve(content)
+    return content
   }
+
+  const urls = findImageUrls(content)
+  const results = await Promise.all(urls.map(url =>
+    copyImage(upload, url)
+      .then(newUrl => {
+        console.log('Uploaded image: ', newUrl)
+        return { url, newUrl }
+      })
+      .catch(err => {
+        console.log(`Failed to copy image ${url}: ${err.statusCode ? `HTTP ${err.statusCode}` : err.message}`)
+        return null
+      })
+  ))
+
+  const failed = results.filter(result => !result).length
+  if (failed) {
+    console.log(`${failed} of ${urls.length} images could not be copied and keep their old links`)
+  }
+
+  return results
+    .filter(Boolean)
+    .reduce((result, { url, newUrl }) => result.split(url).join(newUrl), content)
 }
 
 module.exports = processImages
