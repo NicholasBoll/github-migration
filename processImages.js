@@ -73,20 +73,41 @@ if (config.source.token) {
   downloadHeaders['Authorization'] = `token ${config.source.token}`
 }
 
+// Uploaded attachments (/user-attachments/assets/..., older /<org>/<repo>/assets/...) of private repos are only served
+// to logged-in browsers, not API tokens. The markdown API renders them with a short-lived signed url that downloads without auth
+const attachmentPath = /^\/(user-attachments\/assets|[^/]+\/[^/]+\/assets)\//
+const isAttachment = (url) => attachmentPath.test(new URL(url).pathname)
+
+const apiHeaders = { ...downloadHeaders, 'Accept': 'application/vnd.github.v3+json' }
+
+const signAttachment = async (url) => {
+  const html = await request({
+    method: 'POST',
+    url: `${config.source.baseUrl.replace(/\/repos$/, '')}/markdown`,
+    headers: apiHeaders,
+    json: true,
+    body: { text: `![](${url})`, mode: 'gfm', context: `${config.source.org}/${config.source.repo}` },
+  })
+  const match = /<img\b[^>]*?\bsrc="([^"]+)"/.exec(html || '')
+  return match ? match[1].replace(/&amp;/g, '&') : url
+}
+
 const copyImage = async (upload, url) => {
   const downloadUrl = url.replace(/&amp;/g, '&') // <img src> may be html-escaped
+  const fetchUrl = isAttachment(downloadUrl) ? await signAttachment(downloadUrl) : downloadUrl
   const response = await request({
     method: 'GET',
     encoding: null, // force a buffer
-    url: downloadUrl,
-    headers: downloadHeaders,
+    url: fetchUrl,
+    // a signed url needs no token, and may be on another host
+    headers: fetchUrl === downloadUrl ? downloadHeaders : { 'User-Agent': 'node.js' },
     resolveWithFullResponse: true,
   })
   const contentType = response.headers['content-type'] || ''
-  if (!isImage(contentType, downloadUrl)) {
+  if (!isImage(contentType, fetchUrl)) {
     throw new Error(`not an image (content-type: ${contentType || 'none'})`)
   }
-  return upload(response.body, contentType, downloadUrl)
+  return upload(response.body, contentType, fetchUrl)
 }
 
 /**
