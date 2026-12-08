@@ -127,10 +127,11 @@ const put = async (filePath, contents) => {
 const uploadOne = async (contents, contentType, oldUrl) => {
   const hash = crypto.createHash('sha1').update(contents).digest('hex')
   const state = await readState()
-  state.images = state.images || {}
+  // Repo paths, not urls, so links follow config changes (branch, private, url)
+  state.imagePaths = state.imagePaths || {}
 
-  if (state.images[hash]) {
-    return state.images[hash]
+  if (state.imagePaths[hash]) {
+    return getUrl(state.imagePaths[hash])
   }
 
   await ensureBranch()
@@ -138,10 +139,9 @@ const uploadOne = async (contents, contentType, oldUrl) => {
   await put(filePath, contents)
   await sleep(60 * 60 * 1000 / config.apiCallsPerHour)
 
-  const newUrl = await getUrl(filePath)
-  state.images[hash] = newUrl
+  state.imagePaths[hash] = filePath
   await writeState(state)
-  return newUrl
+  return getUrl(filePath)
 }
 
 // Commits to the same branch must not run concurrently or the contents API returns 409 conflicts
