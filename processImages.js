@@ -56,15 +56,37 @@ const findImageUrls = (content) => {
   return [...urls].filter(isSourceImage)
 }
 
+const imageExtension = /\.(png|jpe?g|gif|svg|webp|bmp)$/i
+
+// Rejects login pages and other non-image responses
+const isImage = (contentType, url) => {
+  const type = contentType.split(';')[0].trim().toLowerCase()
+  if (type.startsWith('image/')) {
+    return true
+  }
+  return type === 'application/octet-stream' && imageExtension.test(url.split(/[?#]/)[0])
+}
+
+const downloadHeaders = { 'User-Agent': 'node.js' }
+// Only sent to source hosts (see findImageUrls). request drops it on a redirect to another host
+if (config.source.token) {
+  downloadHeaders['Authorization'] = `token ${config.source.token}`
+}
+
 const copyImage = async (upload, url) => {
   const downloadUrl = url.replace(/&amp;/g, '&') // <img src> may be html-escaped
   const response = await request({
     method: 'GET',
     encoding: null, // force a buffer
     url: downloadUrl,
+    headers: downloadHeaders,
     resolveWithFullResponse: true,
   })
-  return upload(response.body, response.headers['content-type'], downloadUrl)
+  const contentType = response.headers['content-type'] || ''
+  if (!isImage(contentType, downloadUrl)) {
+    throw new Error(`not an image (content-type: ${contentType || 'none'})`)
+  }
+  return upload(response.body, contentType, downloadUrl)
 }
 
 /**
