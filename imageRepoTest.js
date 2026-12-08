@@ -52,6 +52,13 @@ const call = (path) => request({ url: `${api}${path}`, headers, json: true })
         try {
           await call('/commits?per_page=1')
         } catch (commitsErr) {
+          const isTarget = org === config.target.org && settings.repo === config.target.repo
+          if (commitsErr.statusCode === 409 && isTarget) {
+            // the migration's git push fills the target before any image is uploaded
+            console.log(`The repo is empty. Branch ${branch} will be created after the migration push`)
+            console.log('Success!')
+            return
+          }
           if (commitsErr.statusCode === 409) {
             console.log(`Failed! The repo is empty, so branch ${branch} cannot be created as an orphan branch. Add a README to the repo or clear imageRepo.branch`)
             process.exit(1)
