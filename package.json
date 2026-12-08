@@ -8,6 +8,7 @@
     "test:source": "node ./test.js source",
     "test:target": "node ./test.js target",
     "test:s3": "node ./s3Test.js",
+    "test:imageRepo": "node ./imageRepoTest.js",
     "bfg": "node ./bfg",
     "clone": "node ./clone",
     "fetch": "node ./fetch.js",

@@ -92,7 +92,7 @@ module.exports = {
      */
     private: false,
     /**
-     * Optional link template that overrides the default. Supports {org}, {repo}, {branch} and {path}
+     * Optional link template that overrides the default. Supports {org}, {repo}, {branch} and {path}. Check the settings with: npm run test:imageRepo
      */
     url: '',
   },
