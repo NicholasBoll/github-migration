@@ -22,9 +22,12 @@ const getUploader = () => {
  * @param {string} content
  */
 const processImages = async (content) => {
+  if (!content) {
+    return ''
+  }
   const imgRegExp = /!\[([^\]]+)\]\(([^\)]+)\)/
   const imgMatchAll = new RegExp(imgRegExp, 'g')
-  const upload = content && getUploader()
+  const upload = getUploader()
 
   if (upload) {
     return Promise.all(
