@@ -43,6 +43,11 @@ const call = (method, path, body) => request({
   url: `${api}${path}`,
   body,
   json: true,
+}).catch(err => {
+  // name the failing call and github's message in the log
+  const message = err.error && err.error.message
+  err.detail = `image repo ${method} ${path || '/'}: HTTP ${err.statusCode}${message ? ` ${message}` : ''}`
+  throw err
 })
 
 const readState = async () => {

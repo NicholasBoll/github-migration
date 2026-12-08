@@ -87,6 +87,9 @@ const signAttachment = async (url) => {
     headers: apiHeaders,
     json: true,
     body: { text: `![](${url})`, mode: 'gfm', context: `${config.source.org}/${config.source.repo}` },
+  }).catch(err => {
+    err.detail = `markdown API: HTTP ${err.statusCode}`
+    throw err
   })
   const match = /<img\b[^>]*?\bsrc="([^"]+)"/.exec(html || '')
   return match ? match[1].replace(/&amp;/g, '&') : url
@@ -134,7 +137,7 @@ const processImages = async (content) => {
         return { url, newUrl }
       })
       .catch(err => {
-        console.log(`Failed to copy image ${url}: ${err.statusCode ? `HTTP ${err.statusCode}` : err.message}`)
+        console.log(`Failed to copy image ${url}: ${err.detail || (err.statusCode ? `download: HTTP ${err.statusCode}` : err.message)}`)
         return null
       })
   ))
