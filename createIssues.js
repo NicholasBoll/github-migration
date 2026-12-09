@@ -59,13 +59,40 @@ const createIssue = async (issue) => {
   })
 }
 
+const branchExists = (name) => request({
+  headers,
+  url: `${api}/branches/${encodeURIComponent(name)}`,
+  json: true,
+}).then(() => true, () => false)
+
+/**
+ * An open PR from a branch of the same repo (not a fork) is created on its real branches, as in the source,
+ * so work on it can continue in the target. Closed PRs, and open ones whose branches are gone, use the
+ * temporary pr<N>head / pr<N>base branches made from github's PR refs
+ * @returns {Promise<{ head: string, base: string } | null>}
+ */
+const sourceBranches = async (pull) => {
+  const sameRepo = pull.head.repo && pull.base.repo && pull.head.repo.full_name === pull.base.repo.full_name
+  if (pull.state !== 'open' || !sameRepo) {
+    return null
+  }
+  if (await branchExists(pull.head.ref) && await branchExists(pull.base.ref)) {
+    return { head: pull.head.ref, base: pull.base.ref }
+  }
+  console.log(`PR ${pull.number}: branch ${pull.head.ref} or ${pull.base.ref} not found, using pr${pull.number}head / pr${pull.number}base`)
+  return null
+}
+
 const createPull = async (pull) => {
   console.log(`Creating pull: ${pull.number}`)
+  const branches = await sourceBranches(pull) || {
+    head: pull.base.sha === pull.head.sha ? 'refs/heads/master' : `pr${pull.number}head`,
+    base: `pr${pull.number}base`,
+  }
   const body = {
     title: pull.title,
     body: `${createMessage(pull)}\n\n${await processImages(pull.body)}`,
-    head: pull.base.sha === pull.head.sha ? 'refs/heads/master' : `pr${pull.number}head`,
-    base: `pr${pull.number}base`,
+    ...branches,
     maintainer_can_modify: true,
   }
   await request({
