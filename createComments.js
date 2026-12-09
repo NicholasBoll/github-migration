@@ -101,6 +101,8 @@ const getEvent = (state) => {
       return 'APPROVE'
     case 'CHANGES_REQUESTED':
       return 'REQUEST_CHANGES'
+    case 'COMMENTED':
+      return 'COMMENT'
     default:
       return ''
   }
@@ -111,8 +113,9 @@ const createReview = async (comment) => {
 
   if (await isReviewProcessed(id)) {
     console.log(`Review ${id} already processed`)
-  } else if (comment.state === 'COMMENTED') {
-    console.log(`Review ${id} is a comment - skipping`)
+  } else if (comment.state === 'COMMENTED' && !comment.body) {
+    // the review only wraps line comments, which are migrated on their own
+    console.log(`Review ${id} is a comment with no text - skipping`)
   } else if (comment.state === 'DISMISSED') {
     console.log(`Review ${id} was dismissed - skipping`)
   } else {
@@ -122,7 +125,10 @@ const createReview = async (comment) => {
     if (event) {
       const body = {
         commit_id: comment.commit_id,
-        body: comment.body,
+        // a review's text is the whole comment, so it gets the author header like other comments (reviews have submitted_at, not created_at)
+        body: event === 'COMMENT'
+          ? `${createMessage({ ...comment, created_at: comment.submitted_at })}\n\n\n${await processImages(comment.body)}`
+          : comment.body,
         event,
         comments: []
       }
@@ -141,6 +147,32 @@ const createReview = async (comment) => {
   }
 }
 
+/**
+ * Where a review comment goes: commit_id and path plus a diff position, or the line numbers when
+ * github did not return a position (newer comments), or the whole file for file comments
+ * @param {boolean} original true: where it was first made; false: where it is now
+ */
+const location = (comment, original) => {
+  const pick = (now, then) => original || now == null ? then : now
+  const commit_id = original ? comment.original_commit_id : comment.commit_id
+  const { path } = comment
+  if (comment.subject_type === 'file') {
+    return { commit_id, path, subject_type: 'file' }
+  }
+  const position = pick(comment.position, comment.original_position)
+  if (position != null) {
+    return { commit_id, path, position }
+  }
+  const side = comment.side || 'RIGHT'
+  const body = { commit_id, path, line: pick(comment.line, comment.original_line), side }
+  const startLine = pick(comment.start_line, comment.original_start_line)
+  if (startLine != null && startLine !== body.line) {
+    body.start_line = startLine
+    body.start_side = comment.start_side || side
+  }
+  return body
+}
+
 const createPullRequestComment = async (comment, comments = []) => {
   const { id } = comment
   const issueNumber = comment.pull_request_url.split('/').pop()
@@ -151,19 +183,23 @@ const createPullRequestComment = async (comment, comments = []) => {
     const commentBody = await processImages(comment.body)
     console.log(`Adding comment ${id} to ${url}`)
     let body
-    const reply = comments.find(c => c.original_commit_id === comment.original_commit_id && c.original_position === comment.original_position && c.diff_hunk === comment.diff_hunk)
-    if (reply) {
-      const state = JSON.parse(await fs.readFile(`./${config.source.repo}/state.json`))
+    // github marks replies with in_reply_to_id; otherwise an earlier comment on the same diff line starts the thread.
+    // The comment itself is excluded: it also appears in the list, and matching itself sent it as a reply with no parent
+    const thread = comment.in_reply_to_id
+      ? { id: comment.in_reply_to_id }
+      : comments.find(c => c.id !== comment.id && c.created_at < comment.created_at && c.original_commit_id === comment.original_commit_id && c.original_position === comment.original_position && c.diff_hunk === comment.diff_hunk)
+    const state = JSON.parse(await fs.readFile(`./${config.source.repo}/state.json`))
+    // true means the parent was skipped, so there is nothing to reply to
+    const replyTo = thread && (state.comments || {})[thread.id]
+    if (replyTo && replyTo !== true) {
       body = {
         body: `${createMessage(comment)}\n\n\n${commentBody}`,
-        in_reply_to: (state.comments || {})[reply.id],
+        in_reply_to: replyTo,
       }
     } else {
       body = {
         body: `${createMessage(comment)}\n\n\n${commentBody}`,
-        commit_id: comment.original_commit_id,
-        path: comment.path,
-        position: comment.original_position,
+        ...location(comment, true),
       }
     }
     await post(url, body)
@@ -171,12 +207,12 @@ const createPullRequestComment = async (comment, comments = []) => {
         await setCommentProcessed(id, response.id)
       })
       .catch(err => {
-        console.log(`Commit ${comment.original_commit_id} no longer exists`)
+        // github's reason, so a rejected line comment can be told apart from a missing commit
+        console.log(`Could not add comment ${id} to its original line: HTTP ${err.statusCode} ${JSON.stringify(err.error)}`)
+        console.log('Posting it on the latest commit, marked as outdated')
         const body = {
           body: `${createMessage(comment)}\n> **Outdated (history rewrite)** - original diff\n---\n\`\`\`diff\n${comment.diff_hunk}\n\`\`\`\n\n\n${commentBody}`,
-          commit_id: comment.commit_id,
-          path: comment.path,
-          position: comment.position == null ? comment.original_position : comment.position,
+          ...location(comment, false),
         }
         return post(url, body)
           .then(async response => {
@@ -200,13 +236,14 @@ const createCommitComment = async (comment) => {
   const { id } = comment
 	const sha = comment.commit_id;
   const url = `${api}/commits/${sha}/comments`
-  const commentBody = await processImages(comment.body)
 
   if (await isCommentProcessed(id)) {
     console.log(`Comment ${id} already processed`)
   } else if (!await commitExists(sha)) {
     console.log(`Commit ${sha} no longer exists`)
   } else {
+    // only for comments being posted: on a rerun, done comments don't download their images again
+    const commentBody = await processImages(comment.body)
     console.log(`Adding comment ${id} to ${url}`)
     const body = {
       body: `${createMessage(comment)}\n\n\n${commentBody}`,
@@ -233,11 +270,12 @@ const createIssueComment = async (comment) => {
   const { id } = comment
   const issueNumber = comment.issue_url.split('/').pop()
   const url = `${api}/issues/${issueNumber}/comments`
-  const commentBody = await processImages(comment.body)
 
   if (await isCommentProcessed(id)) {
     console.log(`Comment ${id} already processed`)
   } else {
+    // only for comments being posted: on a rerun, done comments don't download their images again
+    const commentBody = await processImages(comment.body)
     console.log(`Adding comment ${id} to ${url}`)
     const body = {
       body: `${createMessage(comment)}\n\n\n${commentBody}`
