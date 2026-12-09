@@ -2,6 +2,7 @@ const request = require('request-promise')
 const fs = require('fs-extra')
 
 const config = require('./config')
+const processImages = require('./processImages')
 const api = `${config.target.baseUrl}/${config.target.org}/${config.target.repo}`
 
 const headers = {
@@ -22,7 +23,8 @@ const createRelease = async (release) => {
       tag_name: release.tag_name,
       target_commitish: release.target_commitish,
       name: release.name,
-      body: release.body,
+      // copies images (e.g. user-attachments) so the notes don't depend on the source repo
+      body: await processImages(release.body),
       draft: release.draft,
       prerelease: release.prerelease,
     },
