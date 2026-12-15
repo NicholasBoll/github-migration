@@ -98,14 +98,25 @@ const signAttachment = async (url) => {
 const copyImage = async (upload, url) => {
   const downloadUrl = url.replace(/&amp;/g, '&') // <img src> may be html-escaped
   const fetchUrl = isAttachment(downloadUrl) ? await signAttachment(downloadUrl) : downloadUrl
-  const response = await request({
+  const download = (headers) => request({
     method: 'GET',
     encoding: null, // force a buffer
     url: fetchUrl,
-    // a signed url needs no token, and may be on another host
-    headers: fetchUrl === downloadUrl ? downloadHeaders : { 'User-Agent': 'node.js' },
+    headers,
     resolveWithFullResponse: true,
   })
+  // a signed url needs no token, and may be on another host
+  const noToken = { 'User-Agent': 'node.js' }
+  const response = fetchUrl !== downloadUrl
+    ? await download(noToken)
+    : await download(downloadHeaders).catch(err => {
+      // Public image hosts (user-images.githubusercontent.com) can redirect to storage that rejects any
+      // unexpected Authorization header with 400 or 403, so try once more without the token
+      if (err.statusCode === 400 || err.statusCode === 403) {
+        return download(noToken)
+      }
+      throw err
+    })
   const contentType = response.headers['content-type'] || ''
   if (!isImage(contentType, fetchUrl)) {
     throw new Error(`not an image (content-type: ${contentType || 'none'})`)
