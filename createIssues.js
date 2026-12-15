@@ -38,6 +38,20 @@ const logError = (issue, err) => {
   process.exit(1)
 }
 
+/**
+ * Records the created issue, after checking github gave it the source's number.
+ * Every later issue, comment and link depends on the numbers matching
+ */
+const recordCreated = (issue, response) => {
+  if (response.number !== issue.number) {
+    console.log(`Source #${issue.number} was created as #${response.number} in the target: issue numbers no longer match.`)
+    console.log('Stopping. Start again with a new, empty target repo')
+    process.exit(1)
+  }
+  bumpIssueCount(issue)
+  return response
+}
+
 const createIssue = async (issue) => {
   console.log(`Creating issue: ${issue.number}`)
   await request({
@@ -50,13 +64,37 @@ const createIssue = async (issue) => {
     },
     json: true,
   })
-  .then(response => {
-    bumpIssueCount(issue)
-    return response
-  })
   .catch(err => {
     logError(issue, err)
   })
+  .then(response => recordCreated(issue, response))
+}
+
+/**
+ * Fills a number the source skips (a deleted or transferred issue, or a discussion, which shares the numbering)
+ * with a closed issue, so the following issues keep the source's numbers
+ */
+const createPlaceholder = async (number) => {
+  console.log(`Creating placeholder issue: ${number} (not in the source)`)
+  const placeholder = { number }
+  const response = await request({
+    method: 'POST',
+    headers,
+    url: `${api}/issues`,
+    body: {
+      title: `Placeholder for #${number}`,
+      body: `#${number} was not migrated: the source has no issue or pull request with this number (it was deleted or transferred, or it is a discussion). This placeholder keeps the issue numbers the same as in the source.`,
+    },
+    json: true,
+  }).catch(err => logError(placeholder, err))
+  recordCreated(placeholder, response)
+  await request({
+    method: 'PATCH',
+    headers,
+    url: `${api}/issues/${number}`,
+    body: { state: 'closed', state_reason: 'not_planned' },
+    json: true,
+  }).catch(err => console.log(`Could not close placeholder #${number}: ${err.message}`))
 }
 
 const branchExists = (name) => request({
@@ -102,13 +140,10 @@ const createPull = async (pull) => {
     body,
     json: true,
   })
-  .then(response => {
-    bumpIssueCount(pull)
-    return response
-  })
   .catch(err => {
     logError(pull, err)
   })
+  .then(response => recordCreated(pull, response))
 }
 
 const main = async () => {
@@ -117,11 +152,20 @@ const main = async () => {
     .sort((a, b) => a.number - b.number)
 
   const state = JSON.parse(await fs.readFile(`./${config.source.repo}/state.json`))
+  let next = (state.issue || 0) + 1
   for (let issue of issues) {
     if (issue.number <= (state.issue || 0)) {
       // we already processed this issue
       console.log(`Skipping ${issue.number}. Already processed`)
-    } else if (issue.base) {
+      continue
+    }
+    // numbers the source skips get placeholders, so this issue gets its own number
+    for (; next < issue.number; next++) {
+      await createPlaceholder(next)
+      await sleep(60 * 60 * 1000 * 2 / config.apiCallsPerHour)
+    }
+    next = issue.number + 1
+    if (issue.base) {
       await createPull(issue)
       await sleep(60 * 60 * 1000 / config.apiCallsPerHour)
     } else {
