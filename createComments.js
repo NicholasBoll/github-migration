@@ -95,17 +95,12 @@ const createComment = async (comment, comments) => {
   }
 }
 
-const getEvent = (state) => {
-  switch(state) {
-    case 'APPROVED':
-      return 'APPROVE'
-    case 'CHANGES_REQUESTED':
-      return 'REQUEST_CHANGES'
-    case 'COMMENTED':
-      return 'COMMENT'
-    default:
-      return ''
-  }
+// Reviews are posted as comments with their verdict in the text: the migrating account created every PR,
+// and github refuses approvals and change requests on your own PR (they would also show the wrong reviewer)
+const verdicts = {
+  APPROVED: '**Approved**',
+  CHANGES_REQUESTED: '**Changes requested**',
+  COMMENTED: '',
 }
 
 const createReview = async (comment) => {
@@ -121,15 +116,14 @@ const createReview = async (comment) => {
   } else {
     const number = comment.pull_request_url.split('/').pop()
     const url = `${api}/pulls/${number}/reviews`
-    const event = getEvent(comment.state)
-    if (event) {
+    const verdict = verdicts[comment.state]
+    if (verdict !== undefined) {
+      // the author header like other comments (reviews have submitted_at, not created_at)
+      const text = [verdict, await processImages(comment.body)].filter(Boolean).join('\n\n')
       const body = {
         commit_id: comment.commit_id,
-        // a review's text is the whole comment, so it gets the author header like other comments (reviews have submitted_at, not created_at)
-        body: event === 'COMMENT'
-          ? `${createMessage({ ...comment, created_at: comment.submitted_at })}\n\n\n${await processImages(comment.body)}`
-          : comment.body,
-        event,
+        body: `${createMessage({ ...comment, created_at: comment.submitted_at })}\n\n\n${text}`,
+        event: 'COMMENT',
         comments: []
       }
       await post(url, body)
@@ -142,7 +136,7 @@ const createReview = async (comment) => {
           logError(comment, err)
         })
     } else {
-      console.log(`Review ${id} has no event type ${comment} - skipping`)
+      console.log(`Review ${id} has state ${comment.state} - skipping`)
     }
   }
 }
