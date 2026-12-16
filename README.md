@@ -11,6 +11,8 @@ It is best to do this process when nobody is currently working. All in-progress 
     - If you have `dependabot security updates` enabled, you will need to disable it before pushing your new repo. Otherwise, if it picks up a new vulnerability it will auto-create a PR and your issue numbers will no longer match
 1. There is no API access to migrate images to the target github CDN githubusercontent. This migration tool will check if there is an image in the issue description or comment, upload it the provided S3 bucket and update the image link
     - This is **optional** but if you want this functionality, you will need to create an S3 bucket and configure it in the `config.js` and `s3Config.js` files created during `initialization` (see steps below)
+    - Alternatively, configure `imageRepo` in `config.js` to commit the images to a github repo on the target and link to them there. `imageRepo` takes priority over `s3Bucket`
+    - Only images hosted on the source github are copied (downloaded with the source token). Badges and other external images keep their links. Images that fail to download, or that return a non-image such as a login page, are logged and keep their old links
 
 **Migration Steps:**
 1. Clone this repository
@@ -21,6 +23,9 @@ It is best to do this process when nobody is currently working. All in-progress 
 1. Optional: Configure `s3Config.js`
     - Configure AWS `accessKeyId`, `secretAccessKey`, and `region`
     - Run `npm run test:s3` to test your S3 connection and make sure the given bucket in `config.js` exists
+1. Optional: Configure `imageRepo` in `config.js`
+    - Create the repo on the target first. Prefer a separate assets repo, or keep the default `migration-assets` branch, which is created as an orphan branch (the repo must not be empty)
+    - Run `npm run test:imageRepo` to check the repo exists, the token can push to it, and the branch can be used
 1. `npm run test:source`. This will test your source configuration. Adjust the source config until this works
 1. `npm run test:target`. This will test your target configuration. Adjust the source config until this works
 1. `git clone <source-repo-url> --mirror`. This will clone your source repo. The `mirror` option will download all branches, tags and refs (required for converting pull requests)
@@ -40,7 +45,7 @@ It is best to do this process when nobody is currently working. All in-progress 
 1. `npm run createIssues`. This will create issues and pull requests using base and head branches. State tracking is used in case of any errors. This step is the most finicky because the issues must be added in order, so the script will bail on any error informing you how to proceed. You may need to create a dummy issue to move on.
 1. `npm run createComments`. This will create all comments downloaded from the source repository. This step will probably take the longest. This step uses throttling to try to stay under your API rate limit set by github. This will also log a lot. State tracking is used here as well, so you can quit and pick up later.
 1. `npm run updateIssues`. This will close all issues that are closed in the source repository. This will also add all the previous labels and add the "Github Import" label. We can't tell Github the PRs are merged, only closed.
-1. `npm run deleteBranches`. This will clean up all the base and head branches created by the migration process
+1. `npm run deleteBranches`. This will clean up the base, head and merge branches created by the migration process. Open PRs are created on their real branches when those exist, so their temporary branches are deleted too
 1. `npm run createReleases`. This will create all the releases downloaded from the source repository.
 1. If everything went well, you can celebrate! :tada:
 

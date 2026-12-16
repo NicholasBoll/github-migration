@@ -2,6 +2,7 @@ const request = require('request-promise')
 const fs = require('fs-extra')
 
 const config = require('./config')
+const processImages = require('./processImages')
 const api = `${config.target.baseUrl}/${config.target.org}/${config.target.repo}`
 
 const headers = {
@@ -14,23 +15,32 @@ if (config.target.token) {
 
 const createRelease = async (release) => {
   console.log(`Creating Release: ${release.tag_name}`)
-  await request({
-    method: 'POST',
-    headers,
-    url: `${api}/releases`,
-    body: {
-      tag_name: release.tag_name,
-      target_commitish: release.target_commitish,
-      name: release.name,
-      body: release.body,
-      draft: release.draft,
-      prerelease: release.prerelease,
-    },
-    json: true,
-  }).catch(err => {
-    console.log(`Unable to create release: ${release.tag_name}`)
-    console.log(err.message)
-  })
+  const body = {
+    tag_name: release.tag_name,
+    target_commitish: release.target_commitish,
+    name: release.name,
+    // copies images (e.g. user-attachments) so the notes don't depend on the source repo
+    body: await processImages(release.body),
+    draft: release.draft,
+    prerelease: release.prerelease,
+  }
+  const post = (releaseBody) => request({ method: 'POST', headers, url: `${api}/releases`, body: releaseBody, json: true })
+  await post(body)
+    .catch(err => {
+      // target_commitish is the branch the release was made from, which may since have been deleted.
+      // github rejects that even though the pushed tag already says which commit the release is for
+      const errors = (err.error && err.error.errors) || []
+      if (err.statusCode === 422 && errors.some(e => e.field === 'target_commitish')) {
+        console.log(`Branch ${release.target_commitish} no longer exists, creating ${release.tag_name} from its tag`)
+        const { target_commitish, ...fromTag } = body
+        return post(fromTag)
+      }
+      throw err
+    })
+    .catch(err => {
+      console.log(`Unable to create release: ${release.tag_name}`)
+      console.log(err.message)
+    })
 }
 
 /**
